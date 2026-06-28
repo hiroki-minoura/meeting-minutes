@@ -66,7 +66,7 @@
             <div>
                 <h1 class="text-xl font-bold tracking-tight flex items-center gap-2">
                     AI Meeting Minutes Copilot
-                    <span class="bg-blue-100 text-blue-800 text-[10px] font-extrabold px-2 py-0.5 rounded-full dark:bg-blue-950 dark:text-blue-300">v2.2 (安定稼働版)</span>
+                    <span class="bg-blue-100 text-blue-800 text-[10px] font-extrabold px-2 py-0.5 rounded-full dark:bg-blue-950 dark:text-blue-300">v2.3 (AI校正機能搭載)</span>
                 </h1>
                 <p class="text-xs text-slate-500 dark:text-slate-400">リアルタイム文字起こし & 高精度AI議事録生成</p>
             </div>
@@ -159,7 +159,7 @@
                     </h4>
                     <p class="text-[11px] text-slate-600 leading-relaxed dark:text-slate-400">
                         Windows設定だけでなく、<strong>ブラウザの設定で入力マイクに「ステレオミキサー」を割り当てていない</strong>可能性が高いです。<br>
-                        <strong>解決策：</strong>Chromeのアドレスバー左側にあるスライダーアイコン(🔒)をクリックし、マイクデバイスを「ステレオミキサー」に明示的に変更してください。
+                        <strong>解決策：</strong>Chromeのアドレスバー左側にあるスライダーアイコン(🔒)をクリックし、マイクデバイス to 「ステレオミキサー」に明示的に変更してください。
                     </p>
                 </div>
 
@@ -274,7 +274,13 @@
                         <span id="char-count" class="text-xs text-slate-400 dark:text-slate-500">(0文字)</span>
                     </div>
 
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <!-- 【新機能】AIテキスト校正ボタン -->
+                        <button id="btn-proofread-transcript" disabled class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white disabled:bg-slate-100 disabled:text-slate-400 disabled:font-medium transition-colors mr-2 shadow-sm shadow-amber-500/10" title="Gemini AIを使って文章の不自然さ・誤字・句読点の欠落を自動修正します">
+                            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                            <span>AIテキスト校正</span>
+                        </button>
+
                         <!-- 文字サイズ調整ボタン -->
                         <div class="flex border border-slate-200 rounded-lg overflow-hidden bg-slate-50 text-xs text-slate-600 mr-2 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
                             <button onclick="changeFontSize('small')" class="px-2 py-1.5 hover:bg-slate-200 dark:hover:bg-slate-800 border-r border-slate-200 dark:border-slate-700">小</button>
@@ -423,7 +429,7 @@
                     </ol>
                 </div>
 
-                <div class="bg-emerald-50 border border-emerald-100 p-4 rounded-xl dark:bg-emerald-950/20 dark:border-emerald-900/50 space-y-2">
+                <div class="bg-emerald-50 border border-emerald-100 p-4 rounded-xl dark:bg-emerald-950/20 dark:border-amber-900/50 space-y-2">
                     <h4 class="font-bold text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">
                         <i data-lucide="terminal" class="w-4 h-4"></i>
                         パソコン内に簡易Webサーバーを立てる
@@ -601,6 +607,7 @@
         const btnClearTranscript = document.getElementById('btn-clear-transcript');
         const btnCopyTranscript = document.getElementById('btn-copy-transcript');
         const btnDownloadTranscript = document.getElementById('btn-download-transcript');
+        const btnProofreadTranscript = document.getElementById('btn-proofread-transcript');
 
         const minutesPreview = document.getElementById('minutes-preview');
         const minutesRawTextarea = document.getElementById('minutes-raw');
@@ -1174,6 +1181,7 @@ ${transcriptText}`;
             // 簡単なMarkdown置換
             let html = mdText
                 .replace(/&/g, '&amp;')
+                .replace(/\n/g, '<br>') // Ensure linebreaks render in preview
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;')
                 // ヘッダー
@@ -1186,9 +1194,7 @@ ${transcriptText}`;
                 .replace(/^\s*-\s*(.*$)/gim, '<li class="ml-4 list-disc text-sm text-slate-700 dark:text-slate-300 my-1">$1</li>')
                 .replace(/^\s*\*\s*(.*$)/gim, '<li class="ml-4 list-disc text-sm text-slate-700 dark:text-slate-300 my-1">$1</li>')
                 // テーブル
-                .replace(/\|/g, ' &nbsp;│&nbsp; ')
-                // 改行
-                .replace(/\n$/gim, '<br />');
+                .replace(/\|/g, ' &nbsp;│&nbsp; ');
 
             // リストのラップ
             html = html.replace(/(<li.*<\/li>)/gim, '<ul class="my-2">$1</ul>');
@@ -1198,7 +1204,7 @@ ${transcriptText}`;
 
         // ==========================================
         // 5. データのエクスポート・その他
-        // ==========================================
+        // =------------------------------------------
 
         // コピペ機能 (iframe内でも動く代替クリップボードコピー)
         function copyToClipboard(text) {
@@ -1253,6 +1259,81 @@ ${transcriptText}`;
                 showToast('テキストをクリアしました', 'info');
             }
         });
+
+        // 【新機能】AIテキスト校正・誤字修正処理
+        btnProofreadTranscript.addEventListener('click', async () => {
+            const text = transcriptTextarea.value.trim();
+            if (!text || !appState.apiKey) return;
+
+            btnProofreadTranscript.disabled = true;
+            const originalHTML = btnProofreadTranscript.innerHTML;
+            btnProofreadTranscript.innerHTML = `
+                <svg class="animate-spin h-3.5 w-3.5 text-white inline mr-1" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                校正中...
+            `;
+
+            try {
+                const correctedText = await requestGeminiProofread(text);
+                transcriptTextarea.value = correctedText;
+                updateTranscriptState();
+                showToast('AIによるテキスト校正・誤字修正が完了しました！', 'success');
+            } catch (err) {
+                console.error(err);
+                showToast('校正処理中にエラーが発生しました: ' + err.message, 'error');
+            } finally {
+                btnProofreadTranscript.disabled = false;
+                btnProofreadTranscript.innerHTML = originalHTML;
+            }
+        });
+
+        // AI校正リクエスト
+        async function requestGeminiProofread(rawText) {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${appState.apiKey}`;
+            const prompt = `あなたは非常に優秀な校正者・編集者です。
+提供されたテキストは、日本語の音声からリアルタイムで自動文字起こしされたデータです。
+そのため、句読点（、や。）の欠落、漢字の変換ミス、聞き間違いによる意味不明なカタカタ単語、不要な「あー」「えーと」などのフィラー（相槌）が多数含まれています。
+
+以下のテキストを、文脈から判断して自然で美しい、論理的に正しい日本語の会話または書き言葉に校正・修正してください。
+
+【校正のルール】
+- 句読点（、。）を適切に挿入してください。
+- 音声認識ミスによる同音異義語の誤変換（例：「伺いたくて」を「お伺いしたくて」、「この方に伝授」など）を正しい漢字に直してください。
+- 全体の意味や発言者の意図を一切変えないでください。
+- 余計な要約はせず、基本的にはすべての話された内容が美しく繋がるようにしてください。
+- 余計な挨拶や解説（「以下が校正結果です」等）は一切省き、校正後のテキストのみを出力してください。
+
+【文字起こしされた元のテキスト】
+${rawText}`;
+
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }]
+            };
+
+            const data = await fetchWithRetry(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            return data.candidates?.[0]?.content?.parts?.[0]?.text || rawText;
+        }
+
+        // テキスト入力の監視と校正ボタンの活性化
+        function updateTranscriptState() {
+            const text = transcriptTextarea.value;
+            charCountDisp.textContent = `(${text.length}文字)`;
+            updateMinutesButtonState();
+            
+            // 入力文字があるときだけ校正ボタンを使えるようにする
+            if (text.trim().length > 0 && appState.apiKey) {
+                btnProofreadTranscript.disabled = false;
+            } else {
+                btnProofreadTranscript.disabled = true;
+            }
+        }
 
     </script>
 </body>
