@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Meeting Minutes Copilot - リアルタイム文字起こし＆議事録自動生成</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+JP:wght@300;400;500;700&display=swap');
+        body {
+            font-family: 'Inter', 'Noto Sans JP', sans-serif;
+        }
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 3px;
+        }
+        .dark .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #475569;
+        }
+        /* 波形アニメーション */
+        .bar {
+            width: 4px;
+            height: 10px;
+            background-color: #3b82f6;
+            border-radius: 2px;
+            animation: bounce 1s ease-in-out infinite;
+        }
+        @keyframes bounce {
+            0%, 100% { height: 8px; }
+            50% { height: 28px; }
+        }
+        .bar:nth-child(2) { animation-delay: 0.1s; }
+        .bar:nth-child(3) { animation-delay: 0.2s; }
+        .bar:nth-child(4) { animation-delay: 0.3s; }
+        .bar:nth-child(5) { animation-delay: 0.4s; }
+        .bar:nth-child(6) { animation-delay: 0.5s; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col transition-colors duration-200 dark:bg-slate-900 dark:text-slate-100">
+
+    <!-- ローカルファイル(file:///)警告バー -->
+    <div id="local-file-warning" class="hidden bg-amber-500 text-white px-4 py-2 text-center text-xs font-semibold flex items-center justify-center gap-2 shadow-inner">
+        <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0"></i>
+        <span>
+            警告: 現在パソコンから直接ファイルを開いているため(file:///)、ブラウザのセキュリティ制限によりリアルタイム音声認識が動かない、またはマイク許可が何度も求められる場合があります。
+            <button id="btn-show-local-solution" class="underline ml-1.5 hover:text-slate-100 font-bold">回避策を見る</button>
+        </span>
+    </div>
+
+    <!-- ヘッダー -->
+    <header class="bg-white border-b border-slate-200 px-6 py-4 flex flex-wrap justify-between items-center gap-4 sticky top-0 z-40 shadow-sm dark:bg-slate-800 dark:border-slate-700">
+        <div class="flex items-center gap-3">
+            <div class="bg-blue-600 text-white p-2.5 rounded-xl shadow-md shadow-blue-500/20">
+                <i data-lucide="mic" class="w-6 h-6"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-bold tracking-tight">AI Meeting Minutes Copilot</h1>
+                <p class="text-xs text-slate-500 dark:text-slate-400">リアルタイム文字起こし & 高精度AI議事録生成</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-3">
+            <!-- APIキー設定ボタン -->
+            <button id="btn-api-settings" class="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 transition-colors dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800">
+                <i data-lucide="key" class="w-4 h-4 text-amber-500"></i>
+                <span>Gemini API設定</span>
+                <span id="api-status-badge" class="w-2.5 h-2.5 rounded-full bg-red-500"></span>
+            </button>
+
+            <!-- 使い方ガイドボタン -->
+            <button id="btn-guide-modal" class="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700">
+                <i data-lucide="help-circle" class="w-4 h-4 text-blue-500"></i>
+                <span>会議音声を拾う裏ワザ</span>
+            </button>
+
+            <!-- ダークモード切替 -->
+            <button id="btn-toggle-dark" class="p-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors text-slate-600 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800">
+                <i data-lucide="sun" class="w-5 h-5 hidden dark:block"></i>
+                <i data-lucide="moon" class="w-5 h-5 block dark:hidden"></i>
+            </button>
+        </div>
+    </header>
+
+    <!-- メインコンテンツ -->
+    <main class="flex-1 max-w-[1600px] w-full mx-auto p-4 md:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        <!-- 左サイド：文字起こしコントロール＆設定 -->
+        <section class="lg:col-span-4 flex flex-col gap-6">
+            
+            <!-- モード選択タブ -->
+            <div class="bg-white p-1.5 rounded-xl border border-slate-200 flex gap-1 dark:bg-slate-800 dark:border-slate-700">
+                <button id="tab-realtime" class="flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 transition-all bg-blue-600 text-white shadow-sm" onclick="switchMode('realtime')">
+                    <i data-lucide="radio" class="w-4 h-4"></i>
+                    リアルタイム音声認識
+                </button>
+                <button id="tab-file" class="flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 transition-all text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700" onclick="switchMode('file')">
+                    <i data-lucide="file-audio" class="w-4 h-4"></i>
+                    ファイル文字起こし
+                </button>
+            </div>
+
+            <!-- カード：リアルタイム文字起こし -->
+            <div id="panel-realtime" class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col gap-5 dark:bg-slate-800 dark:border-slate-700">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-base font-bold flex items-center gap-2">
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                        リアルタイム録音・認識
+                    </h2>
+                    <span class="text-xs bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-full font-medium dark:bg-emerald-950/50 dark:text-emerald-400">完全無料・制限なし</span>
+                </div>
+
+                <p class="text-xs text-slate-500 leading-relaxed dark:text-slate-400">
+                    ブラウザ標準の音声認識機能を使用します。PCマイクからの声、またはスピーカーに流れる会議音声をそのままキャプチャしてリアルタイムで文字起こしします。
+                </p>
+
+                <!-- コントロールボタン -->
+                <div class="flex flex-col gap-3 my-2">
+                    <button id="btn-start-record" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-4 rounded-xl flex items-center justify-center gap-3 transition-colors shadow-lg shadow-blue-500/10">
+                        <i data-lucide="play" class="w-5 h-5"></i>
+                        <span>音声認識を開始する</span>
+                    </button>
+                    <button id="btn-stop-record" class="w-full bg-rose-600 hover:bg-rose-700 text-white font-medium py-3 px-4 rounded-xl flex items-center justify-center gap-3 transition-colors shadow-lg shadow-rose-500/10 hidden">
+                        <i data-lucide="square" class="w-5 h-5"></i>
+                        <span>一時停止 / 完了</span>
+                    </button>
+                </div>
+
+                <!-- 録音中アニメーション -->
+                <div id="recording-indicator" class="hidden flex-col items-center gap-3 py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200 dark:bg-slate-900/50 dark:border-slate-700">
+                    <div class="flex items-end gap-1 h-8">
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                    </div>
+                    <span class="text-xs font-semibold text-blue-600 animate-pulse dark:text-blue-400">音声をキャプチャ中...</span>
+                </div>
+
+                <!-- 言語設定 -->
+                <div class="flex items-center justify-between text-xs border-t border-slate-100 pt-4 dark:border-slate-700">
+                    <span class="text-slate-500 dark:text-slate-400">認識言語</span>
+                    <select id="recognition-lang" class="bg-transparent font-medium text-slate-800 cursor-pointer focus:outline-none dark:text-slate-200">
+                        <option value="ja-JP" selected>日本語 (Japanese)</option>
+                        <option value="en-US">英語 (English)</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- カード：ファイル文字起こし -->
+            <div id="panel-file" class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col gap-5 dark:bg-slate-800 dark:border-slate-700 hidden">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-base font-bold flex items-center gap-2">
+                        <i data-lucide="file-audio" class="w-5 h-5 text-indigo-500"></i>
+                        音声ファイルをアップロード
+                    </h2>
+                    <span class="text-xs bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-full font-medium dark:bg-indigo-950/50 dark:text-indigo-400">Gemini AI文字起こし</span>
+                </div>
+
+                <p class="text-xs text-slate-500 leading-relaxed dark:text-slate-400">
+                    録音された会議データ（mp3, wav, m4a等）を直接Geminiに読み込ませて、数分で驚くほど精密な文字起こしを生成します（Gemini APIキーが必要です）。
+                </p>
+
+                <!-- ドラッグ＆ドロップエリア -->
+                <div id="drop-zone" class="border-2 border-dashed border-slate-300 rounded-2xl p-8 flex flex-col items-center justify-center gap-3 cursor-pointer hover:border-indigo-500 hover:bg-indigo-50/20 transition-all dark:border-slate-600 dark:hover:border-indigo-400 dark:hover:bg-slate-900/30">
+                    <input type="file" id="audio-file-input" accept="audio/*" class="hidden">
+                    <div class="bg-indigo-50 p-3 rounded-full text-indigo-600 dark:bg-slate-900 dark:text-indigo-400">
+                        <i data-lucide="upload-cloud" class="w-6 h-6"></i>
+                    </div>
+                    <div class="text-center">
+                        <p class="text-sm font-semibold">クリックまたはファイルをドロップ</p>
+                        <p class="text-xs text-slate-400 mt-1">対応フォーマット: mp3, wav, m4a, webm (最大50MB)</p>
+                    </div>
+                </div>
+
+                <!-- 選択ファイル表示 -->
+                <div id="selected-file-info" class="hidden bg-slate-50 p-3.5 rounded-xl border border-slate-200 flex items-center justify-between dark:bg-slate-900/40 dark:border-slate-700">
+                    <div class="flex items-center gap-2.5 overflow-hidden">
+                        <i data-lucide="music" class="w-5 h-5 text-indigo-500 shrink-0"></i>
+                        <div class="overflow-hidden">
+                            <p id="file-name" class="text-xs font-semibold truncate"></p>
+                            <p id="file-size" class="text-[10px] text-slate-400 mt-0.5"></p>
+                        </div>
+                    </div>
+                    <button id="btn-remove-file" class="text-slate-400 hover:text-rose-500 p-1 rounded transition-colors">
+                        <i data-lucide="x" class="w-4 h-4"></i>
+                    </button>
+                </div>
+
+                <button id="btn-start-ai-transcribe" disabled class="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-medium py-3 px-4 rounded-xl flex items-center justify-center gap-3 transition-colors shadow-lg shadow-indigo-500/10">
+                    <i data-lucide="cpu" class="w-5 h-5"></i>
+                    <span>AI文字起こしを実行</span>
+                </button>
+
+                <!-- AI処理中の進捗インジケーター -->
+                <div id="ai-progress" class="hidden space-y-2">
+                    <div class="flex justify-between items-center text-xs">
+                        <span class="font-medium text-slate-600 dark:text-slate-300" id="ai-status-text">音声を解析中...</span>
+                        <span class="text-indigo-600 font-semibold dark:text-indigo-400" id="ai-progress-percent">0%</span>
+                    </div>
+                    <div class="w-full bg-slate-100 rounded-full h-2 dark:bg-slate-700">
+                        <div id="ai-progress-bar" class="bg-indigo-600 h-2 rounded-full transition-all duration-300 w-[5%]"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- カード：議事録テンプレート＆生成ボタン -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col gap-4 dark:bg-slate-800 dark:border-slate-700">
+                <h3 class="text-sm font-bold flex items-center gap-2">
+                    <i data-lucide="sparkles" class="w-4 h-4 text-amber-500"></i>
+                    AI議事録アシスタント
+                </h3>
+
+                <div class="space-y-3">
+                    <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400">議事録のスタイルテンプレート</label>
+                    <select id="minutes-template" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none dark:bg-slate-900 dark:border-slate-700">
+                        <option value="standard" selected>標準ビジネス議事録 (決定事項・タスク・詳細)</option>
+                        <option value="summary">要約型 (短時間で全体を把握するエグゼクティブサマリー)</option>
+                        <option value="todo">アクション重視 (誰がいつまでに何をするかに特化)</option>
+                        <option value="interview">対話ログ風 (ディスカッションの流れを忠実に再現)</option>
+                    </select>
+                </div>
+
+                <div class="space-y-3">
+                    <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400">追加の指示（オプション）</label>
+                    <input id="ai-custom-prompt" type="text" placeholder="例: 日本語が不自然な箇所は修正して。IT用語を補足して。" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none dark:bg-slate-900 dark:border-slate-700">
+                </div>
+
+                <button id="btn-generate-minutes" disabled class="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-400 text-white font-semibold py-3.5 px-4 rounded-xl flex items-center justify-center gap-3 transition-all shadow-md">
+                    <i data-lucide="file-text" class="w-5 h-5"></i>
+                    <span>AI議事録を生成する</span>
+                </button>
+            </div>
+
+        </section>
+
+        <!-- 右サイド：文字起こしビューワー & 生成された議事録 -->
+        <section class="lg:col-span-8 flex flex-col gap-6">
+            
+            <!-- 上段：文字起こし結果エディタ -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col gap-4 flex-1 min-h-[350px] dark:bg-slate-800 dark:border-slate-700">
+                <div class="flex justify-between items-center flex-wrap gap-2">
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-base font-bold flex items-center gap-2">
+                            <i data-lucide="align-left" class="w-5 h-5 text-blue-500"></i>
+                            文字起こしテキスト
+                        </h3>
+                        <span id="char-count" class="text-xs text-slate-400 dark:text-slate-500">(0文字)</span>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                        <button id="btn-clear-transcript" class="p-1.5 rounded hover:bg-slate-100 text-slate-400 hover:text-rose-500 transition-colors dark:hover:bg-slate-700" title="クリア">
+                            <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        </button>
+                        <button id="btn-copy-transcript" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+                            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                            コピー
+                        </button>
+                        <button id="btn-download-transcript" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+                            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                            保存 (.txt)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 文字起こしエリア -->
+                <div class="relative flex-1 flex flex-col bg-slate-50 border border-slate-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-transparent dark:bg-slate-900/50 dark:border-slate-700">
+                    <textarea id="transcript-textarea" class="w-full flex-1 p-4 bg-transparent outline-none resize-none text-sm leading-relaxed custom-scrollbar dark:text-slate-200" placeholder="会議が始まるとここに文字起こしテキストが表示されます。必要に応じて直接編集することも可能です。"></textarea>
+                    
+                    <!-- リアルタイム文字起こしの途中の言葉を表示する行 -->
+                    <div id="interim-text-container" class="hidden absolute bottom-0 left-0 right-0 p-3 bg-blue-50/90 border-t border-blue-100 text-xs italic text-blue-600 dark:bg-slate-800/90 dark:border-slate-700 dark:text-blue-400">
+                        <span class="font-bold">認識中:</span> <span id="interim-span">...</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 下段：完成された議事録 -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col gap-4 flex-1 min-h-[400px] dark:bg-slate-800 dark:border-slate-700">
+                <div class="flex justify-between items-center flex-wrap gap-2">
+                    <h3 class="text-base font-bold flex items-center gap-2">
+                        <i data-lucide="sparkles" class="w-5 h-5 text-amber-500 animate-pulse"></i>
+                        生成された議事録
+                    </h3>
+
+                    <div class="flex items-center gap-2">
+                        <!-- エディタモードトグル (プレビュー/編集) -->
+                        <div class="bg-slate-100 p-1 rounded-lg flex gap-1 dark:bg-slate-900">
+                            <button id="btn-view-preview" class="px-2.5 py-1 rounded text-xs font-semibold transition-all bg-white text-slate-800 shadow-sm dark:bg-slate-800 dark:text-slate-100" onclick="toggleMinutesView('preview')">プレビュー</button>
+                            <button id="btn-view-raw" class="px-2.5 py-1 rounded text-xs font-semibold transition-all text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200" onclick="toggleMinutesView('raw')">Markdown</button>
+                        </div>
+                        <button id="btn-copy-minutes" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+                            <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                            コピー
+                        </button>
+                        <button id="btn-download-minutes" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+                            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                            保存 (.md)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 議事録表示・編集コンテナ -->
+                <div class="flex-1 border border-slate-200 rounded-xl overflow-hidden min-h-[300px] dark:border-slate-700">
+                    
+                    <!-- プレビュー表示 -->
+                    <div id="minutes-preview" class="w-full h-full p-5 bg-white dark:bg-slate-900 overflow-y-auto custom-scrollbar prose prose-slate max-w-none dark:prose-invert">
+                        <div class="flex flex-col items-center justify-center text-slate-400 h-full gap-3 py-20 dark:text-slate-500">
+                            <div class="bg-slate-50 p-4 rounded-full dark:bg-slate-800">
+                                <i data-lucide="file-edit" class="w-8 h-8"></i>
+                            </div>
+                            <p class="text-sm">ここにAIが生成した構造化された議事録が出力されます。</p>
+                            <p class="text-xs text-slate-300 dark:text-slate-600">※左側の「AI議事録を生成する」を実行してください</p>
+                        </div>
+                    </div>
+
+                    <!-- Raw Markdownエディタ（非表示） -->
+                    <textarea id="minutes-raw" class="hidden w-full h-full p-4 bg-slate-50 font-mono text-xs leading-relaxed outline-none resize-none custom-scrollbar dark:bg-slate-900/50 dark:text-slate-300" placeholder="ここにMarkdown形式の議事録データが入ります。"></textarea>
+                </div>
+            </div>
+
+        </section>
+    </main>
+
+    <!-- モーダル：APIキー設定 -->
+    <div id="api-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+        <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in duration-200 dark:bg-slate-800 dark:border-slate-700">
+            <div class="p-6 border-b border-slate-100 flex justify-between items-center dark:border-slate-700">
+                <h3 class="text-base font-bold flex items-center gap-2">
+                    <i data-lucide="key" class="w-5 h-5 text-amber-500"></i>
+                    Gemini APIの設定
+                </h3>
+                <button id="btn-close-api-modal" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-6 space-y-4">
+                <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    ファイルからの自動文字起こしや、議事録の要約生成にはGoogleの最先端AI「Gemini 2.5 Flash」を利用します。APIキーを入力してください（キーは外部に送信されず、お使いのブラウザにのみ保存されます）。
+                </p>
+
+                <div class="space-y-1.5">
+                    <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300">Gemini API Key</label>
+                    <input type="password" id="input-api-key" placeholder="AIzaSy..." class="w-full border border-slate-200 rounded-xl p-3 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200">
+                </div>
+
+                <div class="bg-amber-50 border border-amber-200 p-3.5 rounded-xl flex items-start gap-2.5 dark:bg-amber-950/20 dark:border-amber-900/50">
+                    <i data-lucide="info" class="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"></i>
+                    <p class="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                        APIキーをお持ちでない場合は、Google AI Studioから無料で即座に取得できます。個人開発やテスト利用 of の範囲であれば、ほぼ料金は発生しません。
+                    </p>
+                </div>
+            </div>
+            <div class="p-4 bg-slate-50 border-t border-slate-100 flex justify-end gap-2 dark:bg-slate-900/50 dark:border-slate-700">
+                <button id="btn-save-api" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-xl text-sm transition-colors">
+                    設定を保存する
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- モーダル：ローカルファイル制限の解決策 -->
+    <div id="local-solution-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+        <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden dark:bg-slate-800 dark:border-slate-700">
+            <div class="p-6 border-b border-slate-100 flex justify-between items-center dark:border-slate-700">
+                <h3 class="text-base font-bold flex items-center gap-2 text-amber-500">
+                    <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+                    ローカルファイルでの動作制限の回避策
+                </h3>
+                <button id="btn-close-local-modal" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-6 space-y-4 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                <p>
+                    ブラウザのセキュリティ上の制限により、ダウンロードしたHTMLをそのまま開くと、マイクの使用許可を記憶できず音声認識が毎回すぐに終了してしまいます。
+                    これを回避して<strong>リアルタイム文字起こしを完璧に動かすための2つの簡単な方法</strong>があります。
+                </p>
+
+                <div class="bg-indigo-50 border border-indigo-100 p-4 rounded-xl dark:bg-indigo-950/20 dark:border-indigo-900/50 space-y-2">
+                    <h4 class="font-bold text-indigo-900 dark:text-indigo-300 flex items-center gap-1.5">
+                        <i data-lucide="cloud" class="w-4 h-4"></i>
+                        おすすめ：無料サーバー（GitHub Pages等）に置く
+                    </h4>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">
+                        完全に無料で、数ステップで自分だけの安全なURL（https://...）を発行できます。
+                    </p>
+                    <ol class="list-decimal pl-5 text-xs space-y-1 text-slate-600 dark:text-slate-400">
+                        <li><strong>GitHub</strong> にこの `meeting_transcriber.html` をアップロードします。</li>
+                        <li>設定（Settings）の <strong>Pages</strong> から公開をONにするだけで、httpsから始まる自分専用の音声認識サイトが作成できます。</li>
+                    </ol>
+                </div>
+
+                <div class="bg-emerald-50 border border-emerald-100 p-4 rounded-xl dark:bg-emerald-950/20 dark:border-emerald-900/50 space-y-2">
+                    <h4 class="font-bold text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">
+                        <i data-lucide="terminal" class="w-4 h-4"></i>
+                        パソコン内に簡易Webサーバーを立てる
+                    </h4>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">
+                        開発者向けですが、PC内でサーバーを起動するとセキュリティ制限をスキップできます。
+                    </p>
+                    <ul class="list-disc pl-5 text-xs space-y-1 text-slate-600 dark:text-slate-400">
+                        <li><strong>VS Codeの場合:</strong> 拡張機能「Live Server」を入れて起動するだけです。</li>
+                        <li><strong>Pythonの場合:</strong> コマンドプロンプト等でファイルのフォルダに移動し、<code class="bg-white dark:bg-slate-900 px-1 py-0.5 rounded border border-slate-200 dark:border-slate-800">python -m http.server 8000</code> を実行してブラウザで <code class="underline">http://localhost:8000</code> を開きます。</li>
+                    </ul>
+                </div>
+
+                <div class="bg-slate-50 border border-slate-200 p-3.5 rounded-xl flex items-start gap-2 dark:bg-slate-900/50 dark:border-slate-700">
+                    <i data-lucide="help-circle" class="w-4 h-4 text-blue-500 shrink-0 mt-0.5"></i>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">
+                        リアルタイム音声認識を使用せず、録音ファイルを取り込んで自動文字起こしを行う「**ファイル文字起こし**」機能については、ローカル（file:///）のままでも100%問題なく機能します。
+                    </p>
+                </div>
+            </div>
+            <div class="p-4 bg-slate-50 border-t border-slate-100 flex justify-end dark:bg-slate-900/50 dark:border-slate-700">
+                <button id="btn-close-local-modal-footer" class="bg-slate-800 hover:bg-slate-900 text-white font-medium py-2 px-4 rounded-xl text-xs transition-colors dark:bg-slate-700 dark:hover:bg-slate-600">
+                    了解しました
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- モーダル：会議音声を拾うガイド -->
+    <div id="guide-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+        <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden dark:bg-slate-800 dark:border-slate-700">
+            <div class="p-6 border-b border-slate-100 flex justify-between items-center dark:border-slate-700">
+                <h3 class="text-base font-bold flex items-center gap-2">
+                    <i data-lucide="help-circle" class="w-5 h-5 text-blue-500"></i>
+                    ZoomやTeams等の会議音声を文字起こしする裏ワザ
+                </h3>
+                <button id="btn-close-guide-modal" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-6 space-y-4 max-h-[70vh] overflow-y-auto custom-scrollbar text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                <p>
+                    ブラウザの音声認識は、通常「PCのマイク音声（あなたの声）」しか拾うことができません。
+                    <strong>相手の声やシステム音声を綺麗に文字起こしする</strong>には、以下の方法（無料の仮想オーディオデバイスの導入）が非常におすすめです。
+                </p>
+
+                <div class="space-y-3 pt-2">
+                    <h4 class="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                        <span class="bg-blue-100 text-blue-700 text-xs w-5 h-5 rounded-full inline-flex items-center justify-center dark:bg-blue-950 dark:text-blue-400">1</span>
+                        仮想ステレオミキサーツールの導入（完全無料）
+                    </h4>
+                    <p class="text-xs pl-6">
+                        PC内部の音（スピーカー出力）をマイク入力としてループバックさせるソフトを導入します。
+                    </p>
+                    <ul class="list-disc pl-11 text-xs space-y-1 text-slate-500 dark:text-slate-400">
+                        <li><strong>Windowsの場合:</strong> 標準の「ステレオミキサー」をONにするか、無料ソフト「VB-Audio Virtual Cable」等を導入します。</li>
+                        <li><strong>Macの場合:</strong> 完全無料の「BlackHole」（2ch推奨）や「Loopback」を導入します。</li>
+                    </ul>
+                </div>
+
+                <div class="space-y-3">
+                    <h4 class="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                        <span class="bg-blue-100 text-blue-700 text-xs w-5 h-5 rounded-full inline-flex items-center justify-center dark:bg-blue-950 dark:text-blue-400">2</span>
+                        音声出力先の設定
+                    </h4>
+                    <p class="text-xs pl-6">
+                        Zoom、Teams、Meetなどの「スピーカー出力先」を、上記の仮想ケーブル（BlackHole等）に変更します。
+                    </p>
+                </div>
+
+                <div class="space-y-3">
+                    <h4 class="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                        <span class="bg-blue-100 text-blue-700 text-xs w-5 h-5 rounded-full inline-flex items-center justify-center dark:bg-blue-950 dark:text-blue-400">3</span>
+                        このツールの認識マイクを変更
+                    </h4>
+                    <p class="text-xs pl-6">
+                        ブラウザが音声アクセスを求めた際、マイク入力として「BlackHole」または「ステレオミキサー」を選択します。
+                        これにより、<strong>ミーティングの相手の発言がリアルタイムで綺麗に文字起こしされる</strong>ようになります！
+                    </p>
+                </div>
+            </div>
+            <div class="p-4 bg-slate-50 border-t border-slate-100 flex justify-end dark:bg-slate-900/50 dark:border-slate-700">
+                <button id="btn-close-guide-modal-footer" class="bg-slate-800 hover:bg-slate-900 text-white font-medium py-2 px-4 rounded-xl text-xs transition-colors dark:bg-slate-700 dark:hover:bg-slate-600">
+                    了解しました
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- シンプルな通知トースト -->
+    <div id="toast" class="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-2.5 transition-transform duration-300 translate-y-24 max-w-sm text-sm dark:bg-white dark:text-slate-900">
+        <i id="toast-icon" data-lucide="info" class="w-4 h-4 text-blue-400"></i>
+        <span id="toast-text">メッセージ</span>
+    </div>
+
+    <!-- フッター -->
+    <footer class="bg-white border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-400 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-500">
+        <p>© 2026 AI Meeting Minutes Copilot. Created for instant & secure transcription.</p>
+    </footer>
+
+    <!-- JavaScript ロジック -->
+    <script>
+        // Lucideアイコン初期化
+        lucide.createIcons();
+
+        // 状態管理
+        let appState = {
+            mode: 'realtime', // 'realtime' or 'file'
+            apiKey: localStorage.getItem('gemini_api_key') || '',
+            isRecording: false,
+            recognitionInstance: null,
+            selectedFile: null,
+            minutesView: 'preview', // 'preview' or 'raw'
+            transcriptText: '',
+            errorCount: 0 // エラー連続発生検知
+        };
+
+        // DOM参照
+        const btnApiSettings = document.getElementById('btn-api-settings');
+        const apiStatusBadge = document.getElementById('api-status-badge');
+        const apiModal = document.getElementById('api-modal');
+        const btnCloseApiModal = document.getElementById('btn-close-api-modal');
+        const btnSaveApi = document.getElementById('btn-save-api');
+        const inputApiKey = document.getElementById('input-api-key');
+
+        const btnGuideModal = document.getElementById('btn-guide-modal');
+        const guideModal = document.getElementById('guide-modal');
+        const btnCloseGuideModal = document.getElementById('btn-close-guide-modal');
+        const btnCloseGuideModalFooter = document.getElementById('btn-close-guide-modal-footer');
+
+        const btnToggleDark = document.getElementById('btn-toggle-dark');
+
+        const tabRealtime = document.getElementById('tab-realtime');
+        const tabFile = document.getElementById('tab-file');
+        const panelRealtime = document.getElementById('panel-realtime');
+        const panelFile = document.getElementById('panel-file');
+
+        const btnStartRecord = document.getElementById('btn-start-record');
+        const btnStopRecord = document.getElementById('btn-stop-record');
+        const recordingIndicator = document.getElementById('recording-indicator');
+        const recognitionLang = document.getElementById('recognition-lang');
+
+        const dropZone = document.getElementById('drop-zone');
+        const audioFileInput = document.getElementById('audio-file-input');
+        const selectedFileInfo = document.getElementById('selected-file-info');
+        const fileNameDisp = document.getElementById('file-name');
+        const fileSizeDisp = document.getElementById('file-size');
+        const btnRemoveFile = document.getElementById('btn-remove-file');
+        const btnStartAiTranscribe = document.getElementById('btn-start-ai-transcribe');
+        const aiProgress = document.getElementById('ai-progress');
+        const aiProgressBar = document.getElementById('ai-progress-bar');
+        const aiProgressPercent = document.getElementById('ai-progress-percent');
+        const aiStatusText = document.getElementById('ai-status-text');
+
+        const minutesTemplate = document.getElementById('minutes-template');
+        const aiCustomPrompt = document.getElementById('ai-custom-prompt');
+        const btnGenerateMinutes = document.getElementById('btn-generate-minutes');
+
+        const transcriptTextarea = document.getElementById('transcript-textarea');
+        const interimTextContainer = document.getElementById('interim-text-container');
+        const interimSpan = document.getElementById('interim-span');
+        const charCountDisp = document.getElementById('char-count');
+        const btnClearTranscript = document.getElementById('btn-clear-transcript');
+        const btnCopyTranscript = document.getElementById('btn-copy-transcript');
+        const btnDownloadTranscript = document.getElementById('btn-download-transcript');
+
+        const minutesPreview = document.getElementById('minutes-preview');
+        const minutesRawTextarea = document.getElementById('minutes-raw');
+        const btnCopyMinutes = document.getElementById('btn-copy-minutes');
+        const btnDownloadMinutes = document.getElementById('btn-download-minutes');
+
+        // ローカルファイル警告の表示制御
+        const localWarningBar = document.getElementById('local-file-warning');
+        const isLocalFile = window.location.protocol === 'file:';
+        if (isLocalFile) {
+            localWarningBar.classList.remove('hidden');
+        }
+
+        const localSolutionModal = document.getElementById('local-solution-modal');
+        const btnShowLocalSolution = document.getElementById('btn-show-local-solution');
+        const btnCloseLocalModal = document.getElementById('btn-close-local-modal');
+        const btnCloseLocalModalFooter = document.getElementById('btn-close-local-modal-footer');
+
+        btnShowLocalSolution?.addEventListener('click', () => localSolutionModal.classList.remove('hidden'));
+        btnCloseLocalModal?.addEventListener('click', () => localSolutionModal.classList.add('hidden'));
+        btnCloseLocalModalFooter?.addEventListener('click', () => localSolutionModal.classList.add('hidden'));
+
+        // ダークモード初期化
+        if (localStorage.theme === 'dark' || (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+            document.documentElement.classList.add('dark');
+        } else {
+            document.documentElement.classList.remove('dark');
+        }
+
+        btnToggleDark.addEventListener('click', () => {
+            if (document.documentElement.classList.contains('dark')) {
+                document.documentElement.classList.remove('dark');
+                localStorage.theme = 'light';
+            } else {
+                document.documentElement.classList.add('dark');
+                localStorage.theme = 'dark';
+            }
+        });
+
+        // トースト通知関数
+        function showToast(message, type = 'info') {
+            const toast = document.getElementById('toast');
+            const toastText = document.getElementById('toast-text');
+            const toastIcon = document.getElementById('toast-icon');
+
+            toastText.textContent = message;
+            
+            // アイコン変更
+            if (type === 'success') {
+                toastIcon.setAttribute('data-lucide', 'check-circle');
+                toastIcon.className = 'w-4 h-4 text-emerald-400';
+            } else if (type === 'error') {
+                toastIcon.setAttribute('data-lucide', 'alert-circle');
+                toastIcon.className = 'w-4 h-4 text-rose-400';
+            } else {
+                toastIcon.setAttribute('data-lucide', 'info');
+                toastIcon.className = 'w-4 h-4 text-blue-400';
+            }
+            lucide.createIcons();
+
+            toast.classList.remove('translate-y-24');
+            toast.classList.add('translate-y-0');
+
+            setTimeout(() => {
+                toast.classList.remove('translate-y-0');
+                toast.classList.add('translate-y-24');
+            }, 5000);
+        }
+
+        // モーダル制御
+        btnApiSettings.addEventListener('click', () => {
+            inputApiKey.value = appState.apiKey;
+            apiModal.classList.remove('hidden');
+        });
+        btnCloseApiModal.addEventListener('click', () => apiModal.classList.add('hidden'));
+        
+        btnSaveApi.addEventListener('click', () => {
+            const key = inputApiKey.value.trim();
+            appState.apiKey = key;
+            localStorage.setItem('gemini_api_key', key);
+            updateApiStatus();
+            apiModal.classList.add('hidden');
+            showToast('APIキーを保存しました', 'success');
+        });
+
+        btnGuideModal.addEventListener('click', () => guideModal.classList.remove('hidden'));
+        btnCloseGuideModal.addEventListener('click', () => guideModal.classList.add('hidden'));
+        btnCloseGuideModalFooter.addEventListener('click', () => guideModal.classList.add('hidden'));
+
+        function updateApiStatus() {
+            if (appState.apiKey) {
+                apiStatusBadge.classList.remove('bg-red-500');
+                apiStatusBadge.classList.add('bg-emerald-500');
+                btnStartAiTranscribe.disabled = !appState.selectedFile;
+            } else {
+                apiStatusBadge.classList.remove('bg-emerald-500');
+                apiStatusBadge.classList.add('bg-red-500');
+                btnStartAiTranscribe.disabled = true;
+            }
+            updateMinutesButtonState();
+        }
+        updateApiStatus();
+
+        // モード変更
+        function switchMode(mode) {
+            appState.mode = mode;
+            if (mode === 'realtime') {
+                tabRealtime.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 transition-all bg-blue-600 text-white shadow-sm";
+                tabFile.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 transition-all text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700";
+                panelRealtime.classList.remove('hidden');
+                panelFile.classList.add('hidden');
+            } else {
+                tabFile.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 transition-all bg-indigo-600 text-white shadow-sm";
+                tabRealtime.className = "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 transition-all text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700";
+                panelFile.classList.remove('hidden');
+                panelRealtime.classList.add('hidden');
+            }
+        }
+
+        // ==========================================
+        // 1. リアルタイム音声認識 (Web Speech API)
+        // ==========================================
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+            showToast('お使いのブラウザはWeb Speech APIに対応していません。Google Chrome等をお使いください。', 'error');
+            btnStartRecord.disabled = true;
+        }
+
+        btnStartRecord.addEventListener('click', startRecording);
+        btnStopRecord.addEventListener('click', stopRecording);
+
+        function startRecording() {
+            if (!SpeechRecognition) return;
+            
+            appState.isRecording = true;
+            appState.errorCount = 0; // エラーカウンタ初期化
+            btnStartRecord.classList.add('hidden');
+            btnStopRecord.classList.remove('hidden');
+            recordingIndicator.classList.remove('hidden');
+
+            const recognition = new SpeechRecognition();
+            recognition.continuous = true;
+            recognition.interimResults = true;
+            recognition.lang = recognitionLang.value;
+
+            recognition.onstart = () => {
+                showToast('リアルタイム音声の受信を開始しました。何か話してください。', 'success');
+                appState.errorCount = 0;
+            };
+
+            recognition.onresult = (event) => {
+                let finalTranscript = '';
+                let interimTranscript = '';
+
+                for (let i = event.resultIndex; i < event.results.length; ++i) {
+                    if (event.results[i].isFinal) {
+                        finalTranscript += event.results[i][0].transcript + '\n';
+                    } else {
+                        interimTranscript += event.results[i][0].transcript;
+                    }
+                }
+
+                if (finalTranscript) {
+                    transcriptTextarea.value += finalTranscript;
+                    updateTranscriptState();
+                }
+
+                if (interimTranscript) {
+                    interimTextContainer.classList.remove('hidden');
+                    interimSpan.textContent = interimTranscript;
+                } else {
+                    interimTextContainer.classList.add('hidden');
+                }
+
+                // 最下部にスクロール
+                transcriptTextarea.scrollTop = transcriptTextarea.scrollHeight;
+            };
+
+            recognition.onerror = (event) => {
+                console.error("Speech Recognition Error: ", event.error);
+                appState.errorCount++;
+
+                // file:/// スキームで開いている際によく発生する not-allowed、aborted などのエラーハンドリング
+                if (event.error === 'not-allowed') {
+                    showToast('マイクの使用が拒否されました。アドレスバーの左にある鍵マークからマイク許可を確認するか、PCローカルサーバーでお試しください。', 'error');
+                    stopRecording();
+                } else if (event.error === 'network') {
+                    showToast('ネットワークエラーが発生しました。音声の接続環境をご確認ください。', 'error');
+                    stopRecording();
+                } else {
+                    // 些細な無音エラー（no-speech）などは記録せずスルーするが、エラーが多発する場合は無限許可ループを防ぐため停止する
+                    if (appState.errorCount > 3) {
+                        showToast('音声キャプチャの強制停止を検知しました。無限ループを防ぐため動作を停止します。', 'error');
+                        stopRecording();
+                    }
+                }
+            };
+
+            recognition.onend = () => {
+                // file:/// で無限マイク許可プロンプトが出るのを防ぐため、エラー蓄積時は自動再開しない
+                if (appState.isRecording && appState.errorCount < 2) {
+                    try {
+                        recognition.start();
+                    } catch (e) {
+                        console.error("再起動エラー:", e);
+                        stopRecording();
+                    }
+                } else {
+                    stopRecording();
+                }
+            };
+
+            appState.recognitionInstance = recognition;
+            try {
+                recognition.start();
+            } catch (err) {
+                console.error("起動エラー:", err);
+                showToast('音声認識の初期化に失敗しました。', 'error');
+                stopRecording();
+            }
+        }
+
+        function stopRecording() {
+            appState.isRecording = false;
+            btnStartRecord.classList.remove('hidden');
+            btnStopRecord.classList.add('hidden');
+            recordingIndicator.classList.add('hidden');
+            interimTextContainer.classList.add('hidden');
+
+            if (appState.recognitionInstance) {
+                try {
+                    appState.recognitionInstance.stop();
+                } catch(e) {}
+                appState.recognitionInstance = null;
+            }
+        }
+
+        // ==========================================
+        // 2. 音声ファイル文字起こし (Gemini API)
+        // ==========================================
+        dropZone.addEventListener('click', () => audioFileInput.click());
+        audioFileInput.addEventListener('change', handleFileSelect);
+
+        // ドラッグ＆ドロップ
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('border-indigo-500', 'bg-indigo-50/20');
+        });
+
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('border-indigo-500', 'bg-indigo-50/20');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('border-indigo-500', 'bg-indigo-50/20');
+            if (e.dataTransfer.files.length > 0) {
+                audioFileInput.files = e.dataTransfer.files;
+                handleFileSelect();
+            }
+        });
+
+        function handleFileSelect() {
+            const file = audioFileInput.files[0];
+            if (!file) return;
+
+            if (file.size > 50 * 1024 * 1024) {
+                showToast('ファイルサイズが50MBを超えています。より小さいファイルを選択してください。', 'error');
+                return;
+            }
+
+            appState.selectedFile = file;
+            fileNameDisp.textContent = file.name;
+            fileSizeDisp.textContent = (file.size / (1024 * 1024)).toFixed(2) + ' MB';
+            
+            selectedFileInfo.classList.remove('hidden');
+            dropZone.classList.add('hidden');
+
+            if (appState.apiKey) {
+                btnStartAiTranscribe.disabled = false;
+            }
+        }
+
+        btnRemoveFile.addEventListener('click', () => {
+            appState.selectedFile = null;
+            audioFileInput.value = '';
+            selectedFileInfo.classList.add('hidden');
+            dropZone.classList.remove('hidden');
+            btnStartAiTranscribe.disabled = true;
+        });
+
+        btnStartAiTranscribe.addEventListener('click', async () => {
+            if (!appState.selectedFile || !appState.apiKey) return;
+
+            btnStartAiTranscribe.disabled = true;
+            aiProgress.classList.remove('hidden');
+            setAiProgress('音声ファイル読込中...', 15);
+
+            try {
+                // ファイルをBase64に変換
+                const base64Data = await fileToBase64(appState.selectedFile);
+                setAiProgress('Gemini AIにアップロードして文字起こし中 (これには数十秒〜数分かかる場合があります)...', 50);
+
+                // Gemini APIを叩く
+                const transcriptResult = await requestGeminiTranscribe(base64Data, appState.selectedFile.type);
+                
+                transcriptTextarea.value = transcriptResult;
+                updateTranscriptState();
+                
+                setAiProgress('文字起こし完了！', 100);
+                showToast('AIによる文字起こしが完了しました！', 'success');
+
+                setTimeout(() => {
+                    aiProgress.classList.add('hidden');
+                    btnStartAiTranscribe.disabled = false;
+                }, 3000);
+
+            } catch (err) {
+                console.error(err);
+                showToast('AI文字起こし中にエラーが発生しました: ' + err.message, 'error');
+                aiProgress.classList.add('hidden');
+                btnStartAiTranscribe.disabled = false;
+            }
+        });
+
+        function fileToBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.readAsDataURL(file);
+                reader.onload = () => {
+                    const base64String = reader.result.split(',')[1];
+                    resolve(base64String);
+                };
+                reader.onerror = error => reject(error);
+            });
+        }
+
+        function setAiProgress(text, percent) {
+            aiStatusText.textContent = text;
+            aiProgressPercent.textContent = percent + '%';
+            aiProgressBar.style.width = percent + '%';
+        }
+
+        // ==========================================
+        // 3. 議事録生成 (Gemini API)
+        // ==========================================
+        btnGenerateMinutes.addEventListener('click', async () => {
+            const text = transcriptTextarea.value.trim();
+            if (!text || !appState.apiKey) return;
+
+            btnGenerateMinutes.disabled = true;
+            btnGenerateMinutes.innerHTML = `
+                <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                議事録を生成中...
+            `;
+
+            try {
+                const style = minutesTemplate.value;
+                const customPrompt = aiCustomPrompt.value.trim();
+                const minutesResult = await requestGeminiMinutes(text, style, customPrompt);
+                
+                minutesRawTextarea.value = minutesResult;
+                renderMarkdown(minutesResult);
+                
+                // プレビュー表示へ切り替え
+                toggleMinutesView('preview');
+
+                showToast('議事録の生成が完了しました！', 'success');
+            } catch (err) {
+                console.error(err);
+                showToast('議事録生成中にエラーが発生しました: ' + err.message, 'error');
+            } finally {
+                btnGenerateMinutes.disabled = false;
+                btnGenerateMinutes.innerHTML = `
+                    <i data-lucide="file-text" class="w-5 h-5"></i>
+                    <span>AI議事録を生成する</span>
+                `;
+                lucide.createIcons();
+            }
+        });
+
+        // ==========================================
+        // API 呼び出し (指数バックオフ実装)
+        // ==========================================
+        async function fetchWithRetry(url, options, retries = 5, delay = 1000) {
+            try {
+                const response = await fetch(url, options);
+                if (!response.ok) {
+                    const errData = await response.json().catch(() => ({}));
+                    throw new Error(errData.error?.message || `HTTP ${response.status}`);
+                }
+                return await response.json();
+            } catch (error) {
+                if (retries > 0) {
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                    return fetchWithRetry(url, options, retries - 1, delay * 2);
+                }
+                throw error;
+            }
+        }
+
+        async function requestGeminiTranscribe(base64Audio, mimeType) {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${appState.apiKey}`;
+            
+            const payload = {
+                contents: [
+                    {
+                        parts: [
+                            {
+                                text: "指示：提供されたオーディオファイルを聞いて、日本語の会議として完璧に文字起こししてください。発言が聞き取りづらい箇所も文脈から推測して補完し、もし可能であれば発言者A、発言者Bのように分けて書き起こしてください。時間表記などのタイムスタンプは不要です。余計なメタデータや前置き、解説は一切省き、文字起こしのテキスト結果のみを返してください。"
+                            },
+                            {
+                                inlineData: {
+                                    mimeType: mimeType,
+                                    data: base64Audio
+                                }
+                            }
+                        ]
+                    }
+                ]
+            };
+
+            const data = await fetchWithRetry(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            return data.candidates?.[0]?.content?.parts?.[0]?.text || '文字起こし結果が得られませんでした。';
+        }
+
+        async function requestGeminiMinutes(transcriptText, style, customPrompt) {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${appState.apiKey}`;
+            
+            let templateInstruction = "";
+            switch (style) {
+                case 'summary':
+                    templateInstruction = `【要約型】
+                    - タイトル
+                    - 概要（3行でまとめる）
+                    - 会議における主要な論点
+                    - 全体的な結論`;
+                    break;
+                case 'todo':
+                    templateInstruction = `【アクション重視型】
+                    - タイトル
+                    - アクションアイテム一覧（「誰が」「いつまでに」「何を」行うかをテーブルまたはリスト形式で明確化）
+                    - 簡単な要約`;
+                    break;
+                case 'interview':
+                    templateInstruction = `【対話ログ重視型】
+                    - 会議名・日時
+                    - 主要な対話のセッション（発言者のやりとりを綺麗に要約して時系列でまとめる）
+                    - 決定事項と未決事項`;
+                    break;
+                default: // standard
+                    templateInstruction = `【標準ビジネス議事録】
+                    - 会議のタイトルと日時（推測またはダミー）
+                    - 参加者（可能であれば推測）
+                    - 主要アジェンダ
+                    - 各アジェンダごとの詳細な議論内容と結論
+                    - 決定事項
+                    - 次回アクションアイテム（担当者と期限）`;
+            }
+
+            const prompt = `あなたは非常に優秀な経営幹部およびエグゼクティブアシスタントです。
+以下の「会議の文字起こしデータ」をもとに、構造化されたプロフェッショナルな議事録（Markdown形式）を生成してください。
+
+【構成テンプレート】
+${templateInstruction}
+
+${customPrompt ? `【特別な追加指示】\n- ${customPrompt}` : ''}
+
+【制約事項】
+- 親しみやすく、かつビジネスライクで明瞭な日本語を用いてください。
+- 会議の本質を見逃さず、重要でない雑談は省いてください。
+- 余計な説明（「以下に議事録を作成しました」等）は一切省き、Markdownテキストのみを出力してください。
+
+【会議の文字起こしデータ】
+${transcriptText}`;
+
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }]
+            };
+
+            const data = await fetchWithRetry(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            return data.candidates?.[0]?.content?.parts?.[0]?.text || '議事録を生成できませんでした。';
+        }
+
+        // ==========================================
+        // 4. UI 関連・ユーティリティ関数
+        // ==========================================
+        
+        // 文字起こしエリアのテキストが変更された際の処理
+        transcriptTextarea.addEventListener('input', updateTranscriptState);
+
+        function updateTranscriptState() {
+            const text = transcriptTextarea.value;
+            charCountDisp.textContent = `(${text.length}文字)`;
+            updateMinutesButtonState();
+        }
+
+        function updateMinutesButtonState() {
+            const text = transcriptTextarea.value.trim();
+            if (text && appState.apiKey) {
+                btnGenerateMinutes.disabled = false;
+            } else {
+                btnGenerateMinutes.disabled = true;
+            }
+        }
+
+        // 議事録ビュー切り替え
+        function toggleMinutesView(view) {
+            appState.minutesView = view;
+            const btnPreview = document.getElementById('btn-view-preview');
+            const btnRaw = document.getElementById('btn-view-raw');
+
+            if (view === 'preview') {
+                btnPreview.className = "px-2.5 py-1 rounded text-xs font-semibold transition-all bg-white text-slate-800 shadow-sm dark:bg-slate-800 dark:text-slate-100";
+                btnRaw.className = "px-2.5 py-1 rounded text-xs font-semibold transition-all text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200";
+                minutesPreview.classList.remove('hidden');
+                minutesRawTextarea.classList.add('hidden');
+                
+                // マークダウン再レンダリング
+                renderMarkdown(minutesRawTextarea.value);
+            } else {
+                btnRaw.className = "px-2.5 py-1 rounded text-xs font-semibold transition-all bg-white text-slate-800 shadow-sm dark:bg-slate-800 dark:text-slate-100";
+                btnPreview.className = "px-2.5 py-1 rounded text-xs font-semibold transition-all text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200";
+                minutesRawTextarea.classList.remove('hidden');
+                minutesPreview.classList.add('hidden');
+            }
+        }
+
+        // 簡易Markdownレンダラー（サードパーティライブラリ不使用）
+        function renderMarkdown(mdText) {
+            if (!mdText) {
+                minutesPreview.innerHTML = `
+                    <div class="flex flex-col items-center justify-center text-slate-400 h-full gap-3 py-20 dark:text-slate-500">
+                        <div class="bg-slate-50 p-4 rounded-full dark:bg-slate-800">
+                            <i data-lucide="file-edit" class="w-8 h-8"></i>
+                        </div>
+                        <p class="text-sm">ここにAIが生成した構造化された議事録が出力されます。</p>
+                        <p class="text-xs text-slate-300 dark:text-slate-600">※左側の「AI議事録を生成する」を実行してください</p>
+                    </div>
+                `;
+                lucide.createIcons();
+                return;
+            }
+
+            // 簡単なMarkdown置換
+            let html = mdText
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                // ヘッダー
+                .replace(/^### (.*$)/gim, '<h3 class="text-md font-bold text-slate-800 dark:text-slate-100 mt-4 mb-2">$1</h3>')
+                .replace(/^## (.*$)/gim, '<h2 class="text-lg font-bold text-slate-800 dark:text-slate-100 mt-5 mb-3 border-b border-slate-100 pb-1 dark:border-slate-700">$1</h2>')
+                .replace(/^# (.*$)/gim, '<h1 class="text-xl font-extrabold text-slate-900 dark:text-white mt-6 mb-4">$1</h1>')
+                // 太字
+                .replace(/\*\*(.*?)\*\*/gim, '<strong class="font-bold text-slate-900 dark:text-white">$1</strong>')
+                // 箇条書き
+                .replace(/^\s*-\s*(.*$)/gim, '<li class="ml-4 list-disc text-sm text-slate-700 dark:text-slate-300 my-1">$1</li>')
+                .replace(/^\s*\*\s*(.*$)/gim, '<li class="ml-4 list-disc text-sm text-slate-700 dark:text-slate-300 my-1">$1</li>')
+                // テーブル
+                .replace(/\|/g, ' &nbsp;│&nbsp; ')
+                // 改行
+                .replace(/\n$/gim, '<br />');
+
+            // リストのラップ
+            html = html.replace(/(<li.*<\/li>)/gim, '<ul class="my-2">$1</ul>');
+
+            minutesPreview.innerHTML = `<div class="space-y-2 text-slate-700 dark:text-slate-300 text-sm leading-relaxed">${html}</div>`;
+        }
+
+        // ==========================================
+        // 5. データのエクスポート・その他
+        // ==========================================
+
+        // コピペ機能 (iframe内でも動く代替クリップボードコピー)
+        function copyToClipboard(text) {
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            textarea.style.position = 'fixed'; // 画面外に配置
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                showToast('クリップボードにコピーしました！', 'success');
+            } catch (err) {
+                showToast('コピーに失敗しました', 'error');
+            }
+            document.body.removeChild(textarea);
+        }
+
+        btnCopyTranscript.addEventListener('click', () => copyToClipboard(transcriptTextarea.value));
+        btnCopyMinutes.addEventListener('click', () => copyToClipboard(minutesRawTextarea.value));
+
+        // ファイル保存
+        function downloadFile(content, filename) {
+            const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('ファイルをダウンロードしました', 'success');
+        }
+
+        btnDownloadTranscript.addEventListener('click', () => {
+            const text = transcriptTextarea.value;
+            if (!text) return;
+            downloadFile(text, 'meeting_transcript.txt');
+        });
+
+        btnDownloadMinutes.addEventListener('click', () => {
+            const text = minutesRawTextarea.value;
+            if (!text) return;
+            downloadFile(text, 'meeting_minutes.md');
+        });
+
+        // データのクリア
+        btnClearTranscript.addEventListener('click', () => {
+            if (transcriptTextarea.value && confirm('文字起こしテキストを完全に消去してもよろしいですか？')) {
+                transcriptTextarea.value = '';
+                updateTranscriptState();
+                showToast('テキストをクリアしました', 'info');
+            }
+        });
+
+    </script>
+</body>
+</html>
